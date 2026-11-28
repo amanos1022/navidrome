@@ -26,7 +26,7 @@ type Artist struct {
 	Size       int64                `structs:"-" json:"size,omitempty"`
 	AlbumCount int                  `structs:"-" json:"albumCount,omitempty"`
 	SongCount  int                  `structs:"-" json:"songCount,omitempty"`
-	Genres     Genres               `structs:"-" json:"genres,omitempty"` // Genres of the albums this artist is credited on. Only filled by the REST list.
+	Genres     Genres               `structs:"-" json:"genres,omitempty"` // Genres of the albums this artist is credited on. Only filled by the REST list and LoadGenres.
 
 	// Data imported from external sources
 	Biography             string     `structs:"biography" json:"biography,omitempty"`
@@ -94,6 +94,8 @@ type ArtistRepository interface {
 	GetAllIDs(options ...QueryOptions) ([]string, error)
 	GetCursor(options ...QueryOptions) (ArtistCursor, error)
 	GetIndex(includeMissing bool, libraryIds []int, roles ...Role) (ArtistIndexes, error)
+	// LoadGenres fills Genres on the given artists, in place.
+	LoadGenres(artists Artists) error
 
 	// The following methods are used exclusively by the scanner:
 	RefreshPlayCounts() (int64, error)

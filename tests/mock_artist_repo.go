@@ -209,4 +209,12 @@ func (m *MockArtistRepo) Search(q string, options ...model.QueryOptions) (model.
 	return allArtists, err
 }
 
+// LoadGenres is a no-op: the mock returns artists with whatever Genres they were set up with.
+func (m *MockArtistRepo) LoadGenres(model.Artists) error {
+	if m.Err {
+		return errors.New("unexpected error")
+	}
+	return nil
+}
+
 var _ model.ArtistRepository = (*MockArtistRepo)(nil)

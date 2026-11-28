@@ -9,7 +9,7 @@ const isAdmin = () => {
   return role === 'admin'
 }
 
-const getSelectedLibraries = () => {
+export const getSelectedLibraries = () => {
   try {
     const state = JSON.parse(localStorage.getItem('state'))
     const selectedLibraries = state?.library?.selectedLibraries || []

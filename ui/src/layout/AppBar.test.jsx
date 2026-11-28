@@ -34,6 +34,9 @@ vi.mock('../dialogs/Dialogs', () => ({
 vi.mock('../dialogs', () => ({
   AboutDialog: () => <div />,
 }))
+vi.mock('../search', () => ({
+  GlobalSearch: () => <div />,
+}))
 
 describe('<AppBar />', () => {
   beforeEach(() => {

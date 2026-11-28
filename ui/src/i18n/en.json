@@ -730,11 +730,20 @@
     "empty": "Nothing playing",
     "minutesAgo": "%{smart_count} minute ago |||| %{smart_count} minutes ago"
   },
+  "search": {
+    "open": "Search",
+    "placeholder": "Search artists, songs and albums",
+    "hint": "↑ ↓ to move, Enter to open or play, Esc to close",
+    "noResults": "Nothing found for “%{query}”",
+    "more": "More %{name}",
+    "error": "Search failed. Try again."
+  },
   "help": {
     "title": "Navidrome Hotkeys",
     "hotkeys": {
       "show_help": "Show This Help",
       "toggle_menu": "Toggle Menu Side Bar",
+      "focus_search": "Search",
       "toggle_play": "Play / Pause",
       "prev_song": "Previous Song",
       "next_song": "Next Song",

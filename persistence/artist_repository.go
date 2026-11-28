@@ -291,10 +291,11 @@ func (r *artistRepository) hydrateArtwork(artists model.Artists) {
 		func(a *model.Artist) (string, *model.ItemImage) { return a.ID, &a.ItemImage })
 }
 
-// hydrateGenres fills each artist's Genres with the genres of the albums they are credited on, in
-// one batched query per chunk of ids. Only the REST list needs it, so GetAll (and with it the
-// Subsonic endpoints and the artist index, which read every artist) keep their current cost.
-func (r *artistRepository) hydrateGenres(artists model.Artists) error {
+// LoadGenres fills each artist's Genres with the genres of the albums they are credited on, in
+// one batched query per chunk of ids. Only the REST list and the native search need it, so GetAll
+// and Search (and with them the Subsonic endpoints and the artist index, which read every artist)
+// keep their current cost.
+func (r *artistRepository) LoadGenres(artists model.Artists) error {
 	if len(artists) == 0 {
 		return nil
 	}
@@ -778,7 +779,7 @@ func (r *artistRepository) ReadAll(options ...rest.QueryOptions) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.hydrateGenres(artists); err != nil {
+	if err := r.LoadGenres(artists); err != nil {
 		return nil, err
 	}
 	return artists, nil

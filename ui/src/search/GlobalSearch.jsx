@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
 import clsx from 'clsx'
 import { useDispatch } from 'react-redux'
-import { useHistory } from 'react-router-dom'
+import { useHistory, useLocation } from 'react-router-dom'
 import { useTranslate } from 'react-admin'
 import { GlobalHotKeys } from 'react-hotkeys'
 import {
+  Chip,
   Dialog,
   Fade,
   IconButton,
@@ -15,7 +16,7 @@ import {
 import { makeStyles } from '@material-ui/core/styles'
 import SearchIcon from '@material-ui/icons/Search'
 import CloseIcon from '@material-ui/icons/Close'
-import { MdAlbum, MdMusicNote, MdPerson } from 'react-icons/md'
+import { MdAlbum, MdMusicNote, MdPerson, MdQueueMusic } from 'react-icons/md'
 import { keyMap } from '../hotkeys'
 import { setTrack } from '../actions'
 import { Artwork } from '../common/Artwork'
@@ -26,6 +27,7 @@ import {
   MIN_QUERY_LENGTH,
   useGlobalSearch,
 } from './useGlobalSearch'
+import { scopeFromLocation, scopeLabel } from './searchScope'
 
 const thumbSize = 40
 
@@ -87,6 +89,15 @@ const useStyles = makeStyles(
       opacity: 0,
     },
     progressVisible: { opacity: 1, transition: 'opacity 0s linear 300ms' },
+    scope: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: theme.spacing(1),
+      marginTop: theme.spacing(1),
+      color: theme.palette.text.secondary,
+      fontSize: '0.875rem',
+    },
     hint: {
       marginTop: theme.spacing(1),
       textAlign: 'center',
@@ -143,7 +154,7 @@ const useStyles = makeStyles(
       color: theme.palette.text.secondary,
       fontSize: '0.8125rem',
     },
-    genre: {
+    aside: {
       flex: 'none',
       maxWidth: '35%',
       overflow: 'hidden',
@@ -162,25 +173,44 @@ const useStyles = makeStyles(
   { name: 'NDGlobalSearch' },
 )
 
-const icons = { artist: MdPerson, song: MdMusicNote, album: MdAlbum }
+const icons = {
+  artist: MdPerson,
+  song: MdMusicNote,
+  album: MdAlbum,
+  playlist: MdQueueMusic,
+}
 
+// What a row says: its name, a line under it, and the note on the right (the genre, where the
+// thing has one).
 const describe = {
   artist: (record) => ({
     primary: record.name,
-    genre: record.genres?.map((g) => g.name).join(', '),
+    aside: record.genres?.map((g) => g.name).join(', '),
   }),
   song: (record) => ({
     primary: record.title,
     secondary: [record.artist, record.album].filter(Boolean).join(' · '),
-    genre: record.genre,
+    aside: record.genre,
   }),
   album: (record) => ({
     primary: record.name,
     secondary: [record.albumArtist, record.maxYear || null]
       .filter(Boolean)
       .join(' · '),
-    genre: record.genre,
+    aside: record.genre,
   }),
+  playlist: (record, translate) => ({
+    primary: record.name,
+    secondary: record.ownerName,
+    aside: translate('search.songCount', {
+      smart_count: record.songCount || 0,
+    }),
+  }),
+}
+
+const pathTo = {
+  album: (record) => `/album/${record.id}/show`,
+  playlist: (record) => `/playlist/${record.id}/show`,
 }
 
 // A song shows its album's cover, so the tracks of an album share one image (and one cache
@@ -218,8 +248,21 @@ const SearchPanel = ({ onClose }) => {
   const dispatch = useDispatch()
   const history = useHistory()
   const artistLink = useGetHandleArtistClick()
+  const location = useLocation()
   const [text, setText] = useState('')
-  const { query, results, loading, error, loadMore } = useGlobalSearch(text)
+  // Opened from a view of part of the library, the search starts out limited to that part; the
+  // chip under the box (or Backspace in the empty box) widens it to everything.
+  const pageScope = useMemo(
+    () => scopeFromLocation(location),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [location.pathname, location.search],
+  )
+  const [scoped, setScoped] = useState(true)
+  const scope = scoped ? pageScope : null
+  const { query, results, loading, settled, error, loadMore } = useGlobalSearch(
+    text,
+    scope,
+  )
   const [active, setActive] = useState(0)
   const listRef = useRef(null)
 
@@ -236,7 +279,7 @@ const SearchPanel = ({ onClose }) => {
   const items = useMemo(() => sections.flatMap((s) => s.items), [sections])
 
   // New results put the selection back on the top hit, so Enter always opens the best match.
-  useEffect(() => setActive(0), [results.query])
+  useEffect(() => setActive(0), [results.key])
 
   const activate = useCallback(
     (item) => {
@@ -247,10 +290,10 @@ const SearchPanel = ({ onClose }) => {
       }
       if (item.kind === 'song') {
         dispatch(setTrack(item.record))
-      } else if (item.kind === 'album') {
-        history.push(`/album/${item.record.id}/show`)
-      } else {
+      } else if (item.kind === 'artist') {
         history.push(artistLink(item.record.id))
+      } else {
+        history.push(pathTo[item.kind](item.record))
       }
       onClose()
     },
@@ -276,15 +319,17 @@ const SearchPanel = ({ onClose }) => {
     } else if (e.key === 'Enter') {
       e.preventDefault()
       activate(items[active])
+    } else if (e.key === 'Backspace' && text === '' && scope) {
+      setScoped(false)
     }
   }
 
   const searching = query.length > 0
-  const settled = !loading && results.query === query
   const sectionTitles = {
     artist: translate('resources.artist.name', { smart_count: 2 }),
     song: translate('resources.song.name', { smart_count: 2 }),
     album: translate('resources.album.name', { smart_count: 2 }),
+    playlist: translate('resources.playlist.name', { smart_count: 2 }),
   }
 
   let index = -1
@@ -324,6 +369,19 @@ const SearchPanel = ({ onClose }) => {
         />
       </div>
 
+      {scope && (
+        <div className={classes.scope}>
+          {translate('search.scoped')}
+          <Chip
+            size="small"
+            label={scopeLabel(scope, translate)}
+            onDelete={() => setScoped(false)}
+            deleteIcon={
+              <CloseIcon aria-label={translate('search.everywhere')} />
+            }
+          />
+        </div>
+      )}
       {!searching && (
         <div className={classes.hint}>{translate('search.hint')}</div>
       )}
@@ -385,8 +443,9 @@ const SearchPanel = ({ onClose }) => {
                     </li>
                   )
                 }
-                const { primary, secondary, genre } = describe[item.kind](
+                const { primary, secondary, aside } = describe[item.kind](
                   item.record,
+                  translate,
                 )
                 return (
                   <li
@@ -408,7 +467,7 @@ const SearchPanel = ({ onClose }) => {
                         <div className={classes.secondary}>{secondary}</div>
                       )}
                     </div>
-                    {genre && <div className={classes.genre}>{genre}</div>}
+                    {aside && <div className={classes.aside}>{aside}</div>}
                   </li>
                 )
               })}

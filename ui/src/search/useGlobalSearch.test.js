@@ -78,7 +78,74 @@ describe('useGlobalSearch', () => {
     expect(results.artists).toHaveLength(2)
     expect(results.songs).toHaveLength(8)
     expect(results.albums).toHaveLength(5)
-    expect(results.more).toEqual({ artist: false, song: true, album: false })
+    expect(results.more).toEqual({
+      artist: false,
+      song: true,
+      album: false,
+      playlist: false,
+    })
+  })
+
+  it('searches playlists along with the rest', async () => {
+    respondWith({ playlists: rows('pl', 5) })
+    const { result } = renderHook(() => useGlobalSearch('mix'))
+    await settle()
+
+    expect(lastParams().get('playlistCount')).toBe('5')
+    expect(result.current.results.playlists).toHaveLength(4)
+    expect(result.current.results.more.playlist).toBe(true)
+  })
+
+  describe('with a scope', () => {
+    const favouriteAlbums = { kind: 'album', flags: ['starred'] }
+
+    it('searches only its type, narrowed by its flags', async () => {
+      respondWith({ albums: rows('al', 3) })
+      const { result } = renderHook(() =>
+        useGlobalSearch('led', favouriteAlbums),
+      )
+      await settle()
+
+      const params = lastParams()
+      expect(params.get('starred')).toBe('true')
+      expect(params.get('albumCount')).toBe('21')
+      expect(params.get('artistCount')).toBe('0')
+      expect(params.get('songCount')).toBe('0')
+      expect(params.get('playlistCount')).toBe('0')
+      expect(result.current.results.albums).toHaveLength(3)
+      expect(result.current.settled).toBe(true)
+    })
+
+    it('searches again, everywhere, once the scope is dropped', async () => {
+      const { result, rerender } = renderHook(
+        ({ scope }) => useGlobalSearch('led', scope),
+        { initialProps: { scope: favouriteAlbums } },
+      )
+      await settle()
+
+      rerender({ scope: null })
+      expect(result.current.settled).toBe(false)
+      await settle()
+
+      expect(httpClient).toHaveBeenCalledTimes(2)
+      expect(lastParams().get('starred')).toBeNull()
+      expect(lastParams().get('artistCount')).toBe('6')
+      expect(result.current.settled).toBe(true)
+    })
+
+    it('keeps the flags when loading more', async () => {
+      respondWith({ albums: rows('al', 21) })
+      const { result } = renderHook(() =>
+        useGlobalSearch('led', favouriteAlbums),
+      )
+      await settle()
+      await act(async () => {
+        result.current.loadMore('album')
+      })
+
+      expect(lastParams().get('starred')).toBe('true')
+      expect(lastParams().get('albumOffset')).toBe('20')
+    })
   })
 
   it('keeps the previous results on screen while the next query loads', async () => {

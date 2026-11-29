@@ -107,6 +107,11 @@ func (r sqlRepository) executeTwoPhase(sq SelectBuilder, results any, rowidCore 
 	}
 	if options.Filters != nil {
 		rowidQuery = rowidQuery.Where(options.Filters)
+		// A filter on the user's annotations (starred, rating, play_count) needs the join the full
+		// SELECT has. It matches at most one row per item, so it cannot fan out the page.
+		if filtersNeedAnnotation(rowidQuery) {
+			rowidQuery = r.withAnnotation(rowidQuery, r.tableName+".id")
+		}
 	}
 	return r.hydrateRowidPage(sq, rowidQuery, results)
 }

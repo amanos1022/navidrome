@@ -7,10 +7,17 @@ import { REST_URL } from '../consts'
 export const MIN_QUERY_LENGTH = 2
 
 // Result types, in the order their sections are shown.
-export const KINDS = ['artist', 'song', 'album']
-export const LIST = { artist: 'artists', song: 'songs', album: 'albums' }
+export const KINDS = ['artist', 'song', 'album', 'playlist']
+export const LIST = {
+  artist: 'artists',
+  song: 'songs',
+  album: 'albums',
+  playlist: 'playlists',
+}
 
-const FIRST_PAGE = { artist: 5, song: 8, album: 5 }
+const FIRST_PAGE = { artist: 5, song: 8, album: 5, playlist: 4 }
+// A scoped search shows a single type, so it can afford a longer first page.
+const SCOPED_PAGE = 20
 const MORE_PAGE = 20
 
 // A search answers in ~15ms, so results can follow every keystroke; this only keeps key repeat
@@ -18,20 +25,32 @@ const MORE_PAGE = 20
 const DEBOUNCE_MS = 30
 const MAX_CACHED_QUERIES = 50
 
-const noResults = { query: '', artists: [], songs: [], albums: [], more: {} }
+const noResults = {
+  key: '',
+  query: '',
+  artists: [],
+  songs: [],
+  albums: [],
+  playlists: [],
+  more: {},
+}
 
-const fetchPage = (query, counts, offsets = {}, signal) => {
+const scopeKey = (scope) =>
+  scope ? `${scope.kind}:${scope.flags.join(',')}` : ''
+
+const fetchPage = (query, scope, counts, offsets = {}, signal) => {
   const params = new URLSearchParams({ q: query })
   KINDS.forEach((kind) => {
     // One row more than shown: it says whether the section has more, without a count query.
     params.set(`${kind}Count`, counts[kind] ? counts[kind] + 1 : 0)
     if (offsets[kind]) params.set(`${kind}Offset`, offsets[kind])
   })
+  scope?.flags.forEach((flag) => params.set(flag, 'true'))
   getSelectedLibraries().forEach((id) => params.append('library_id', id))
 
   return httpClient(`${REST_URL}/search?${params}`, { signal }).then(
     ({ json }) => {
-      const page = { query, more: {} }
+      const page = { key: `${scopeKey(scope)}|${query}`, query, more: {} }
       KINDS.forEach((kind) => {
         const rows = json[LIST[kind]] || []
         page[LIST[kind]] = rows.slice(0, counts[kind] || 0)
@@ -43,23 +62,30 @@ const fetchPage = (query, counts, offsets = {}, signal) => {
 }
 
 /**
- * Search-as-you-type over artists, songs and albums. `results` always belongs to `results.query`,
- * which trails the typed query while a request is in flight, so the previous results stay on
- * screen instead of flashing empty between keystrokes.
+ * Search-as-you-type over artists, songs, albums and playlists. With a `scope` (see
+ * searchScope.js) it searches only that scope's type, narrowed by its flags.
+ *
+ * `results` always belongs to `results.query`, which trails the typed query while a request is in
+ * flight, so the previous results stay on screen instead of flashing empty between keystrokes;
+ * `settled` says whether they are the results of what is typed now.
  */
-export const useGlobalSearch = (rawQuery) => {
+export const useGlobalSearch = (rawQuery, scope = null) => {
   const query = rawQuery.trim()
+  const key = `${scopeKey(scope)}|${query}`
   const [results, setResults] = useState(noResults)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   // Lives as long as the search stays open, so backspacing to an earlier query is instant.
   const cache = useRef(new Map())
-  const latestQuery = useRef(query)
-  latestQuery.current = query
+  const latestKey = useRef(key)
+  latestKey.current = key
+  // Read by the effect without being one of its dependencies: the key already stands for it.
+  const latestScope = useRef(scope)
+  latestScope.current = scope
 
   const store = useCallback((page) => {
-    cache.current.delete(page.query)
-    cache.current.set(page.query, page)
+    cache.current.delete(page.key)
+    cache.current.set(page.key, page)
     if (cache.current.size > MAX_CACHED_QUERIES) {
       cache.current.delete(cache.current.keys().next().value)
     }
@@ -72,7 +98,7 @@ export const useGlobalSearch = (rawQuery) => {
       setLoading(false)
       return undefined
     }
-    const cached = cache.current.get(query)
+    const cached = cache.current.get(key)
     if (cached) {
       setResults(cached)
       setLoading(false)
@@ -81,8 +107,10 @@ export const useGlobalSearch = (rawQuery) => {
 
     setLoading(true)
     const controller = new AbortController()
+    const scoped = latestScope.current
+    const counts = scoped ? { [scoped.kind]: SCOPED_PAGE } : FIRST_PAGE
     const timer = setTimeout(() => {
-      fetchPage(query, FIRST_PAGE, {}, controller.signal)
+      fetchPage(query, scoped, counts, {}, controller.signal)
         .then((page) => {
           if (controller.signal.aborted) return
           store(page)
@@ -99,19 +127,18 @@ export const useGlobalSearch = (rawQuery) => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, store])
+  }, [query, key, store])
 
   const loadMore = useCallback(
     (kind) => {
       const list = LIST[kind]
-      if (results.query !== query || !results.more[kind]) return
+      if (results.key !== key || !results.more[kind]) return
       const offset = results[list].length
-      fetchPage(query, { [kind]: MORE_PAGE }, { [kind]: offset })
+      fetchPage(query, scope, { [kind]: MORE_PAGE }, { [kind]: offset })
         .then((page) => {
           setResults((prev) => {
             // Dropped if the query moved on, or a repeated click already appended this page.
-            if (prev.query !== query || prev[list].length !== offset)
-              return prev
+            if (prev.key !== key || prev[list].length !== offset) return prev
             const merged = {
               ...prev,
               [list]: [...prev[list], ...page[list]],
@@ -122,11 +149,12 @@ export const useGlobalSearch = (rawQuery) => {
           })
         })
         .catch(() => {
-          if (latestQuery.current === query) setError(true)
+          if (latestKey.current === key) setError(true)
         })
     },
-    [query, results, store],
+    [query, key, scope, results, store],
   )
 
-  return { query, results, loading, error, loadMore }
+  const settled = !loading && results.key === key
+  return { query, results, loading, settled, error, loadMore }
 }

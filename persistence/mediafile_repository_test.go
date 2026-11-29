@@ -751,6 +751,21 @@ var _ = Describe("MediaRepository", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).To(BeEmpty())
 			})
+
+			It("narrows the matches by a filter on the user's annotations", func() {
+				all, err := mr.Search("come together", model.QueryOptions{Max: 10})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(all).To(HaveLen(2)) // songComeTogether, songVersioned
+
+				starred, err := mr.Search("come together", model.QueryOptions{Max: 10, Filters: squirrel.Eq{"starred": true}})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(starred).To(HaveLen(1))
+				Expect(starred[0].ID).To(Equal(songComeTogether.ID))
+
+				played, err := mr.Search("come together", model.QueryOptions{Max: 10, Filters: squirrel.Gt{"play_count": 0}})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(played).To(BeEmpty())
+			})
 		})
 
 		Context("MBID search", func() {

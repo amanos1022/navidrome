@@ -755,6 +755,20 @@ var _ = Describe("ArtistRepository", func() {
 					Expect(results[0].Name).To(Equal("The Beatles"))
 				})
 
+				It("applies an annotation filter given together with the library filter", func() {
+					all, err := repo.Search("the", model.QueryOptions{Max: 10})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(all)).To(BeNumerically(">", 1)) // The Beatles, The Roots
+
+					starred, err := repo.Search("the", model.QueryOptions{Max: 10, Filters: squirrel.And{
+						squirrel.Eq{"library_id": []int{1}},
+						squirrel.Eq{"starred": true},
+					}})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(starred).To(HaveLen(1))
+					Expect(starred[0].Name).To(Equal("The Beatles"))
+				})
+
 				It("correctly prevents restricted user from finding artists by name when not in accessible library", func() {
 					// Create an artist in library 2 (not accessible to restricted user)
 					inaccessibleArtist := model.Artist{

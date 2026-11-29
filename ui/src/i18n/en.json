@@ -734,7 +734,10 @@
   },
   "search": {
     "open": "Search",
-    "placeholder": "Search artists, songs and albums",
+    "placeholder": "Search artists, songs, albums and playlists",
+    "scoped": "Searching only",
+    "everywhere": "Search everything",
+    "songCount": "%{smart_count} song |||| %{smart_count} songs",
     "hint": "↑ ↓ to move, Enter to open or play, Esc to close",
     "noResults": "Nothing found for “%{query}”",
     "more": "More %{name}",

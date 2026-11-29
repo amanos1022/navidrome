@@ -696,10 +696,9 @@ func (r *artistRepository) Search(q string, options ...model.QueryOptions) (mode
 	}
 	// Artists have no library_id column, so the library_id filter callers pass (same as albums/songs)
 	// can't be applied directly: consume it and realize it as a join-free Phase-1 scope (searchCfg).
-	scope := r.searchScope(opts.Filters)
-	if isLibraryIDFilter(opts.Filters) {
-		opts.Filters = nil
-	}
+	var libraryFilter Sqlizer
+	libraryFilter, opts.Filters = splitLibraryIDFilter(opts.Filters)
+	scope := r.searchScope(libraryFilter)
 	var res dbArtists
 	err := r.doSearch(r.selectArtist(opts), q, &res, r.searchCfg(scope), opts)
 	if err != nil {
@@ -755,6 +754,30 @@ func isLibraryIDFilter(filter Sqlizer) bool {
 	}
 	_, ok = eq["library_id"]
 	return ok
+}
+
+// splitLibraryIDFilter separates the library_id filter, alone or as a member of an And, from the
+// filters that can be applied to the artist table as they are.
+func splitLibraryIDFilter(filter Sqlizer) (libraryFilter, rest Sqlizer) {
+	if isLibraryIDFilter(filter) {
+		return filter, nil
+	}
+	and, ok := filter.(And)
+	if !ok {
+		return nil, filter
+	}
+	var others And
+	for _, f := range and {
+		if libraryFilter == nil && isLibraryIDFilter(f) {
+			libraryFilter = f
+			continue
+		}
+		others = append(others, f)
+	}
+	if len(others) == 0 {
+		return libraryFilter, nil
+	}
+	return libraryFilter, others
 }
 
 func (r *artistRepository) Count(options ...rest.QueryOptions) (int64, error) {

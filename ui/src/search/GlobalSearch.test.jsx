@@ -12,6 +12,7 @@ import { GlobalSearch } from './GlobalSearch'
 
 const dispatch = vi.fn()
 const push = vi.fn()
+let location
 
 vi.mock('../dataProvider', () => ({ httpClient: vi.fn() }))
 vi.mock('../dataProvider/wrapperDataProvider', () => ({
@@ -21,7 +22,10 @@ vi.mock('react-admin', () => ({
   useTranslate: () => (key) => key,
 }))
 vi.mock('react-redux', () => ({ useDispatch: () => dispatch }))
-vi.mock('react-router-dom', () => ({ useHistory: () => ({ push }) }))
+vi.mock('react-router-dom', () => ({
+  useHistory: () => ({ push }),
+  useLocation: () => location,
+}))
 vi.mock('../common/Artwork', () => ({
   Artwork: ({ record }) => <img data-testid={`artwork-${record.id}`} alt="" />,
 }))
@@ -46,7 +50,13 @@ const found = {
   albums: [
     { id: 'al-1', name: 'Led Zeppelin IV', albumArtist: 'Led Zeppelin' },
   ],
+  playlists: [
+    { id: 'pl-1', name: 'Led Zeppelin mix', songCount: 12, sync: false },
+  ],
 }
+
+const lastParams = () =>
+  new URLSearchParams(httpClient.mock.calls.at(-1)[0].split('?')[1])
 
 const open = () => fireEvent.click(screen.getByLabelText('search.open'))
 const box = () => screen.getByRole('combobox')
@@ -58,6 +68,7 @@ const search = async (text) => {
 
 describe('<GlobalSearch />', () => {
   beforeEach(() => {
+    location = { pathname: '/album/all', search: '?filter={}' }
     dispatch.mockReset()
     push.mockReset()
     httpClient.mockReset()
@@ -77,7 +88,7 @@ describe('<GlobalSearch />', () => {
     expect(httpClient).not.toHaveBeenCalled()
   })
 
-  it('lists artists, songs and albums as the query is typed', async () => {
+  it('lists artists, songs, albums and playlists as the query is typed', async () => {
     render(<GlobalSearch />)
     await search('led')
 
@@ -86,9 +97,10 @@ describe('<GlobalSearch />', () => {
       'resources.artist.name',
       'resources.song.name',
       'resources.album.name',
+      'resources.playlist.name',
     ])
     const options = screen.getAllByRole('option')
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(4)
     expect(options[0]).toHaveTextContent('Led Zeppelin')
     expect(options[0]).toHaveTextContent('Classic Rock')
     expect(options[1]).toHaveTextContent('Black Dog')
@@ -159,6 +171,72 @@ describe('<GlobalSearch />', () => {
     fireEvent.click(screen.getAllByRole('option')[2])
 
     expect(push).toHaveBeenCalledWith('/album/al-1/show')
+  })
+
+  it('opens a playlist', async () => {
+    render(<GlobalSearch />)
+    await search('led')
+
+    const playlist = screen.getAllByRole('option')[3]
+    expect(playlist).toHaveTextContent('Led Zeppelin mix')
+    expect(playlist).toHaveTextContent('search.songCount')
+    fireEvent.click(playlist)
+
+    expect(push).toHaveBeenCalledWith('/playlist/pl-1/show')
+  })
+
+  describe('opened from a view of part of the library', () => {
+    beforeEach(() => {
+      location = {
+        pathname: '/album/starred',
+        search: '?sort=starred_at&filter={"starred":true}',
+      }
+      httpClient.mockImplementation(() =>
+        Promise.resolve({ json: { albums: found.albums } }),
+      )
+    })
+
+    const scopeChip = () =>
+      screen.queryByText('resources.album.name · resources.album.lists.starred')
+
+    it('searches only that part, and says so', async () => {
+      render(<GlobalSearch />)
+      await search('led')
+
+      expect(scopeChip()).toBeInTheDocument()
+      expect(lastParams().get('starred')).toBe('true')
+      expect(lastParams().get('artistCount')).toBe('0')
+      expect(screen.getAllByRole('group')).toHaveLength(1)
+    })
+
+    it('searches everything once the scope is removed', async () => {
+      render(<GlobalSearch />)
+      await search('led')
+      httpClient.mockImplementation(() => Promise.resolve({ json: found }))
+
+      fireEvent.click(screen.getByLabelText('search.everywhere'))
+
+      await waitFor(() => expect(screen.getAllByRole('group')).toHaveLength(4))
+      expect(scopeChip()).toBeNull()
+      expect(lastParams().get('starred')).toBeNull()
+    })
+
+    it('drops the scope on Backspace in the empty box', () => {
+      render(<GlobalSearch />)
+      open()
+      expect(scopeChip()).toBeInTheDocument()
+
+      fireEvent.keyDown(box(), { key: 'Backspace' })
+
+      expect(scopeChip()).toBeNull()
+    })
+  })
+
+  it('has no scope on a view of the whole library', () => {
+    render(<GlobalSearch />)
+    open()
+
+    expect(screen.queryByText('search.scoped')).toBeNull()
   })
 
   it('loads more of a section from its "more" row, staying open', async () => {

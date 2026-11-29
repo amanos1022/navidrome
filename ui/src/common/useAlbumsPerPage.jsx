@@ -1,5 +1,5 @@
 import { useSelector } from 'react-redux'
-import { getStoredPerPage } from './perPageStore'
+import { getStoredPerPage, largeRowsPerPageOptions } from './perPageStore'
 
 const getPerPage = (width) => {
   if (width === 'xs') return 12
@@ -9,16 +9,14 @@ const getPerPage = (width) => {
   return 36
 }
 
-// 1000 is offered at every width as an "almost everything" option, for people who prefer
-// scrolling one long page over paging.
-const bulkPerPage = 1000
-
+// The grid-shaped options fill whole rows at each width; the large ones are offered at all of them.
 const getPerPageOptions = (width) => {
   const options = [3, 6, 12]
-  if (width === 'xs') return [12, bulkPerPage]
-  if (width === 'sm') return [12, bulkPerPage]
-  if (width === 'md') return [...options.map((v) => v * 4), bulkPerPage]
-  return [...options.map((v) => v * 6), bulkPerPage]
+  if (width === 'xs') return [12, ...largeRowsPerPageOptions]
+  if (width === 'sm') return [12, ...largeRowsPerPageOptions]
+  if (width === 'md')
+    return [...options.map((v) => v * 4), ...largeRowsPerPageOptions]
+  return [...options.map((v) => v * 6), ...largeRowsPerPageOptions]
 }
 
 export const useAlbumsPerPage = (width) => {

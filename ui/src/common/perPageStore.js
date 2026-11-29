@@ -1,4 +1,8 @@
-export const defaultRowsPerPageOptions = [15, 25, 50, 1000]
+export const defaultRowsPerPageOptions = [15, 25, 50, 100, 150, 200]
+
+// Offered next to the grid-shaped options wherever albums are paged, for people who prefer
+// scrolling a long page over paging. Kept modest: a page of 1000 covers froze the browser.
+export const largeRowsPerPageOptions = [100, 150, 200]
 
 const key = (resource) => `perPage.${resource}`
 

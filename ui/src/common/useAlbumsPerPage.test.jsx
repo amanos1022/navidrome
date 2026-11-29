@@ -50,13 +50,20 @@ describe('useAlbumsPerPage', () => {
   it('returns the responsive default when nothing is stored', () => {
     setReduxPerPage(undefined)
     const { result } = renderHook(() => useAlbumsPerPage('xl'))
-    expect(result.current).toEqual([36, [18, 36, 72, 1000]])
+    expect(result.current).toEqual([36, [18, 36, 72, 100, 150, 200]])
   })
 
-  it('offers the 1000-item option at every width', () => {
+  it('offers the large page sizes at every width', () => {
     setReduxPerPage(undefined)
     const { result } = renderHook(() => useAlbumsPerPage('xs'))
-    expect(result.current[1]).toContain(1000)
+    expect(result.current[1]).toEqual([12, 100, 150, 200])
+  })
+
+  it('forgets a stored page size that is no longer offered', () => {
+    setReduxPerPage(undefined)
+    setStoredPerPage('album', 1000)
+    const { result } = renderHook(() => useAlbumsPerPage('lg'))
+    expect(result.current[0]).toEqual(18)
   })
 
   it('ignores a redux value invalid for the current width', () => {

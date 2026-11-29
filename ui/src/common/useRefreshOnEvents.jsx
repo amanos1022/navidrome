@@ -12,7 +12,7 @@ import { useSelector } from 'react-redux'
  *
  * @param {Object} options - Configuration options
  * @param {Array<string>} options.events - Array of event types to listen for (e.g., ['library', 'user', '*'])
- * @param {Function} options.onRefresh - Async function to call when events occur.
+ * @param {Function} options.onRefresh - Function to call when events occur. It may be async.
  *   Should be wrapped in useCallback with appropriate dependencies to avoid unnecessary re-renders.
  *
  * @example
@@ -99,7 +99,9 @@ export const useRefreshOnEvents = ({ events, onRefresh }) => {
 
       // Call the custom refresh function
       if (onRefresh) {
-        onRefresh().catch((error) => {
+        // onRefresh need not be async: a callback that just bumps some state returns nothing,
+        // and calling .catch on that would take the whole page down.
+        new Promise((resolve) => resolve(onRefresh())).catch((error) => {
           // eslint-disable-next-line no-console
           console.warn('Error in useRefreshOnEvents onRefresh callback:', error)
         })

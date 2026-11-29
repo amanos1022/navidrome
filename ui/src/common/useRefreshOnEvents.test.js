@@ -229,5 +229,41 @@ describe('useRefreshOnEvents', () => {
 
       consoleWarnSpy.mockRestore()
     })
+
+    it('accepts a refresh function that is not async', () => {
+      const plainRefresh = vi.fn()
+      const useSelectorMock = () => ({
+        lastReceived: lastTime,
+        resources: { song: ['s-1'] },
+      })
+      vi.spyOn(Redux, 'useSelector').mockImplementation(useSelectorMock)
+
+      expect(() =>
+        useRefreshOnEvents({ events: ['song'], onRefresh: plainRefresh }),
+      ).not.toThrow()
+      expect(plainRefresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('contains a refresh function that throws', async () => {
+      const consoleWarnSpy = vi
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {})
+      const throwingRefresh = vi.fn(() => {
+        throw new Error('Refresh failed')
+      })
+      const useSelectorMock = () => ({
+        lastReceived: lastTime,
+        resources: { song: ['s-1'] },
+      })
+      vi.spyOn(Redux, 'useSelector').mockImplementation(useSelectorMock)
+
+      expect(() =>
+        useRefreshOnEvents({ events: ['song'], onRefresh: throwingRefresh }),
+      ).not.toThrow()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+
+      expect(consoleWarnSpy).toHaveBeenCalled()
+      consoleWarnSpy.mockRestore()
+    })
   })
 })

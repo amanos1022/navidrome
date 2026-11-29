@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useHistory } from 'react-router-dom'
 import { useDispatch } from 'react-redux'
 import {
@@ -28,12 +28,17 @@ import ArrowUpwardIcon from '@material-ui/icons/ArrowUpward'
 import PlayArrowIcon from '@material-ui/icons/PlayArrow'
 import ShuffleIcon from '@material-ui/icons/Shuffle'
 import EditIcon from '@material-ui/icons/Edit'
-import { playTracks, shuffleTracks } from '../actions'
+import PlaylistAddIcon from '@material-ui/icons/PlaylistAdd'
+import { openAddToPlaylist, playTracks, shuffleTracks } from '../actions'
 import { useRefreshOnEvents } from '../common'
 import EditTagsDialog from '../dialogs/EditTagsDialog'
 import TrackTable from '../browse/TrackTable'
 import { useTrackColumns } from '../browse/useTrackColumns'
-import { compareBy, filesColumnsKey } from '../browse/trackColumns'
+import {
+  compareBy,
+  filesColumnsKey,
+  filesWidthsKey,
+} from '../browse/trackColumns'
 
 const useStyles = makeStyles((theme) => ({
   root: {
@@ -88,6 +93,11 @@ const FileBrowser = () => {
 
   const [loading, setLoading] = useState(true)
   const [current, setCurrent] = useState(null)
+  // The folders between the root listing and the current one, outermost first
+  const [ancestors, setAncestors] = useState([])
+  // Every folder seen so far, by id. Walking down from the root leaves each parent in here, so
+  // the breadcrumb trail only costs requests when a folder is opened by its link.
+  const knownFolders = useRef(new Map())
   const [folders, setFolders] = useState([])
   const [songs, setSongs] = useState([])
   const [selectedIds, setSelectedIds] = useState([])
@@ -110,8 +120,32 @@ const FileBrowser = () => {
     let active = true
     setLoading(true)
 
+    const known = knownFolders.current
+    const remember = (folder) => {
+      known.set(folder.id, folder)
+      return folder
+    }
+    const loadFolder = (id) =>
+      known.has(id)
+        ? Promise.resolve(known.get(id))
+        : dataProvider.getOne('folder', { id }).then((r) => remember(r.data))
+
+    // Top-level folders have Path === '.': their parent is a library root, which the root
+    // listing stands in for, so the trail stops there.
+    const loadAncestors = async (folder) => {
+      const trail = []
+      let child = folder
+      while (child && child.path !== '.' && child.parentId) {
+        child = await loadFolder(child.parentId)
+        trail.unshift(child)
+      }
+      return trail
+    }
+
     const loadCurrent = folderId
-      ? dataProvider.getOne('folder', { id: folderId }).then((r) => r.data)
+      ? dataProvider
+          .getOne('folder', { id: folderId })
+          .then((r) => remember(r.data))
       : Promise.resolve(null)
 
     const loadFolders = dataProvider
@@ -120,7 +154,7 @@ const FileBrowser = () => {
         sort: { field: 'name', order: 'ASC' },
         filter: { parent_id: folderId || 'root' },
       })
-      .then((r) => r.data)
+      .then((r) => r.data.map(remember))
 
     const loadSongs = folderId
       ? dataProvider
@@ -132,10 +166,16 @@ const FileBrowser = () => {
           .then((r) => r.data)
       : Promise.resolve([])
 
-    Promise.all([loadCurrent, loadFolders, loadSongs])
-      .then(([cur, fs, ss]) => {
+    Promise.all([
+      loadCurrent,
+      loadFolders,
+      loadSongs,
+      loadCurrent.then(loadAncestors),
+    ])
+      .then(([cur, fs, ss, trail]) => {
         if (!active) return
         setCurrent(cur)
+        setAncestors(trail)
         setFolders(fs)
         setSongs(ss)
         setSelectedIds([])
@@ -182,6 +222,17 @@ const FileBrowser = () => {
   const shuffleAll = () =>
     songs.length && dispatch(shuffleTracks(songMap, songIds))
 
+  // The selection when there is one, otherwise every track in the folder, in the order listed
+  const addToPlaylist = () =>
+    dispatch(
+      openAddToPlaylist({
+        selectedIds:
+          selectedIds.length > 0
+            ? songIds.filter((id) => selectedIds.includes(id))
+            : songIds,
+      }),
+    )
+
   // Memoized: the dialog resets its form whenever the selection it is given changes
   const selectedRecords = useMemo(
     () => songs.filter((s) => selectedIds.includes(s.id)),
@@ -199,18 +250,12 @@ const FileBrowser = () => {
     }
   }
 
-  const currentPath = current
-    ? current.path && current.path !== '.'
-      ? `${current.path}/${current.name}`
-      : current.name
-    : null
-
   return (
     <Card className={classes.root}>
       <Title title={`Navidrome - ${t('menu.files', 'Files')}`} />
 
       <div className={classes.header}>
-        <Breadcrumbs aria-label="breadcrumb">
+        <Breadcrumbs aria-label="breadcrumb" maxItems={6}>
           <Link
             component="button"
             color="inherit"
@@ -220,8 +265,20 @@ const FileBrowser = () => {
             <HomeIcon fontSize="small" />
             &nbsp;{t('menu.files', 'Files')}
           </Link>
-          {currentPath && (
-            <Typography color="textPrimary">{currentPath}</Typography>
+          {current &&
+            ancestors.map((folder) => (
+              <Link
+                key={folder.id}
+                component="button"
+                color="inherit"
+                className={classes.crumb}
+                onClick={() => openFolder(folder)}
+              >
+                {folder.name}
+              </Link>
+            ))}
+          {current && (
+            <Typography color="textPrimary">{current.name}</Typography>
           )}
         </Breadcrumbs>
 
@@ -248,6 +305,13 @@ const FileBrowser = () => {
                 onClick={shuffleAll}
               >
                 {t('resources.song.actions.shuffle', 'Shuffle')}
+              </Button>
+              <Button
+                size="small"
+                startIcon={<PlaylistAddIcon />}
+                onClick={addToPlaylist}
+              >
+                {t('resources.song.actions.addToPlaylist', 'Add to Playlist')}
               </Button>
               {isAdmin && (
                 <Button
@@ -301,6 +365,7 @@ const FileBrowser = () => {
               selectedIds={selectedIds}
               onSelectionChange={setSelectedIds}
               onPlay={playFrom}
+              widthsKey={filesWidthsKey}
             />
           )}
         </>

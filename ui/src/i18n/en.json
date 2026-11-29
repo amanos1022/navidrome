@@ -615,6 +615,8 @@
     "editTagsCount": "Edit tags of %{smart_count} track |||| Edit tags of %{smart_count} tracks",
     "editTagsWarning": "This rewrites the tags in the audio files on disk. Fields left blank are not changed.",
     "multipleValues": "(multiple values)",
+    "resetWidths": "Reset Column Widths",
+    "resizeColumn": "Resize",
     "selected": "%{smart_count} selected",
     "showingFirst": "showing first %{shown} of %{total}",
     "trackCount": "%{smart_count} track |||| %{smart_count} tracks",

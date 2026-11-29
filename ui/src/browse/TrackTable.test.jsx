@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import TrackTable from './TrackTable'
 
 // The table only needs the label lookup from react-admin
@@ -35,6 +35,7 @@ const renderTable = (props = {}) => {
 }
 
 describe('<TrackTable />', () => {
+  beforeEach(() => localStorage.clear())
   afterEach(cleanup)
 
   it('renders only the visible columns', () => {
@@ -88,5 +89,78 @@ describe('<TrackTable />', () => {
     // The menu lists all columns, visible or not
     fireEvent.click(screen.getByText('album'))
     expect(onToggleColumn).toHaveBeenCalledWith('album')
+  })
+
+  describe('column widths', () => {
+    const storedWidths = () =>
+      JSON.parse(localStorage.getItem('browse.columnWidths'))
+    const columnWidth = (container, index) =>
+      container.querySelectorAll('col')[index + 1].style.width
+    const drag = (handle, from, to) => {
+      fireEvent.mouseDown(handle, { button: 0, clientX: from })
+      fireEvent.mouseMove(document, { clientX: to })
+      fireEvent.mouseUp(document, { clientX: to })
+    }
+
+    it('gives every column a width of its own, whatever the rows hold', () => {
+      const { container } = renderTable()
+      expect(container.querySelector('table').style.width).toBe('528px')
+      expect(columnWidth(container, 0)).toBe('280px')
+      expect(columnWidth(container, 1)).toBe('200px')
+    })
+
+    it('resizes a column by dragging its edge, and remembers it', () => {
+      const { container, onSort } = renderTable()
+
+      drag(screen.getByLabelText('Resize title'), 300, 360)
+
+      expect(columnWidth(container, 0)).toBe('340px')
+      // The neighbours keep the width they had, so only the dragged edge moved
+      expect(columnWidth(container, 1)).toBe('200px')
+      expect(storedWidths()).toEqual({ title: 340, artist: 200 })
+      expect(onSort).not.toHaveBeenCalled()
+    })
+
+    it('does not let a column be dragged shut', () => {
+      const { container } = renderTable()
+      drag(screen.getByLabelText('Resize title'), 300, -900)
+      expect(columnWidth(container, 0)).toBe('40px')
+    })
+
+    it('keeps its widths apart from the other lists', () => {
+      renderTable({ widthsKey: 'files.columnWidths' })
+      drag(screen.getByLabelText('Resize artist'), 0, 25)
+      expect(
+        JSON.parse(localStorage.getItem('files.columnWidths')).artist,
+      ).toBe(225)
+      expect(storedWidths()).toBeNull()
+    })
+
+    it('starts from the widths remembered', () => {
+      localStorage.setItem('browse.columnWidths', '{"title":123}')
+      const { container } = renderTable()
+      expect(columnWidth(container, 0)).toBe('123px')
+    })
+
+    it('lets a column size itself again on a double click of its edge', () => {
+      localStorage.setItem('browse.columnWidths', '{"title":123,"artist":99}')
+      const { container } = renderTable()
+
+      fireEvent.doubleClick(screen.getByLabelText('Resize title'))
+
+      expect(columnWidth(container, 0)).toBe('280px')
+      expect(storedWidths()).toEqual({ artist: 99 })
+    })
+
+    it('resets every width from the right-click menu', () => {
+      localStorage.setItem('browse.columnWidths', '{"title":123,"artist":99}')
+      const { container } = renderTable()
+
+      fireEvent.contextMenu(screen.getByText('One'))
+      fireEvent.click(screen.getByText('Reset Column Widths'))
+
+      expect(columnWidth(container, 0)).toBe('280px')
+      expect(storedWidths()).toEqual({})
+    })
   })
 })

@@ -111,6 +111,79 @@ describe('<ItunesBrowse />', () => {
     )
   })
 
+  it('plays what a pane row narrows the list to on a double click', async () => {
+    render(<ItunesBrowse />)
+    await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())
+    dispatch.mockClear()
+    getList.mockImplementation((resource) =>
+      page(
+        resource === 'song'
+          ? [{ id: 's2', title: 'Blue in Green' }]
+          : (responses[resource] ?? []),
+      ),
+    )
+
+    // A double click is two clicks first: the row is selected and its tracks are on their way
+    fireEvent.click(paneRow('Kind of Blue'))
+    fireEvent.doubleClick(paneRow('Kind of Blue'))
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    const action = dispatch.mock.calls[0][0]
+    expect(action.type).toBe('PLAYER_PLAY_TRACKS')
+    expect(Object.keys(action.data)).toEqual(['s2'])
+  })
+
+  it('plays the tracks listed on a double click of a row already picked', async () => {
+    render(<ItunesBrowse />)
+    await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())
+    dispatch.mockClear()
+
+    fireEvent.doubleClick(screen.getAllByText('All')[0])
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(Object.keys(dispatch.mock.calls[0][0].data)).toEqual(['s1'])
+  })
+
+  it('does not play when the pane selection changes before the tracks arrive', async () => {
+    render(<ItunesBrowse />)
+    await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())
+    dispatch.mockClear()
+
+    fireEvent.click(paneRow('Kind of Blue'))
+    fireEvent.doubleClick(paneRow('Kind of Blue'))
+    fireEvent.click(paneRow('Jazz'))
+
+    await waitFor(() =>
+      expect(lastCallFor('song').filter).toEqual({ genre_id: 'g1' }),
+    )
+    await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('adds the tracks listed to a playlist, or just the ones selected', async () => {
+    getList.mockImplementation((resource) =>
+      page(
+        resource === 'song'
+          ? [...responses.song, { id: 's2', title: 'Blue in Green' }]
+          : (responses[resource] ?? []),
+      ),
+    )
+    render(<ItunesBrowse />)
+    await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())
+    dispatch.mockClear()
+
+    fireEvent.click(screen.getByText('Add to Playlist'))
+    expect(dispatch.mock.calls[0][0]).toMatchObject({
+      type: 'ADD_TO_PLAYLIST_OPEN',
+      selectedIds: ['s1', 's2'],
+    })
+
+    fireEvent.click(screen.getByText('Blue in Green'))
+    fireEvent.click(screen.getByText('Add to Playlist'))
+    expect(dispatch.mock.calls[1][0].selectedIds).toEqual(['s2'])
+  })
+
   it('asks the server for the sort of the column clicked', async () => {
     render(<ItunesBrowse />)
     await waitFor(() => expect(screen.getByText('So What')).not.toBeNull())

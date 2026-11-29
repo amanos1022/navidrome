@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import {
   Title,
@@ -12,7 +12,8 @@ import { makeStyles } from '@material-ui/core/styles'
 import PlayArrowIcon from '@material-ui/icons/PlayArrow'
 import ShuffleIcon from '@material-ui/icons/Shuffle'
 import EditIcon from '@material-ui/icons/Edit'
-import { playTracks, shuffleTracks } from '../actions'
+import PlaylistAddIcon from '@material-ui/icons/PlaylistAdd'
+import { openAddToPlaylist, playTracks, shuffleTracks } from '../actions'
 import { useRefreshOnEvents } from '../common'
 import EditTagsDialog from '../dialogs/EditTagsDialog'
 import BrowseColumn from './BrowseColumn'
@@ -87,6 +88,8 @@ const ItunesBrowse = () => {
   })
   const [reloadToken, setReloadToken] = useState(0)
   const reload = useCallback(() => setReloadToken((t) => t + 1), [])
+  // Set by a double click on a pane row whose tracks are still loading: play them once they arrive
+  const playWhenLoaded = useRef(false)
 
   // A tag edit is applied by rescanning the affected folders, so the lists are refreshed when the
   // scanner reports the songs it touched.
@@ -201,6 +204,17 @@ const ItunesBrowse = () => {
         setTracks(data)
         setTotal(count ?? data.length)
         setLoadingFor('tracks', false)
+        if (playWhenLoaded.current) {
+          playWhenLoaded.current = false
+          if (data.length > 0) {
+            dispatch(
+              playTracks(
+                Object.fromEntries(data.map((track) => [track.id, track])),
+                data.map((track) => track.id),
+              ),
+            )
+          }
+        }
       })
       .catch((e) => {
         if (!active) return
@@ -219,21 +233,25 @@ const ItunesBrowse = () => {
     onError,
     setLoadingFor,
     reloadToken,
+    dispatch,
   ])
 
   // Narrowing one pane resets the panes to its right, like iTunes does
   const selectGenre = (id) => {
+    playWhenLoaded.current = false
     setGenre(id)
     setArtist(null)
     setAlbum(null)
     setSelectedIds(emptyList)
   }
   const selectArtist = (id) => {
+    playWhenLoaded.current = false
     setArtist(id)
     setAlbum(null)
     setSelectedIds(emptyList)
   }
   const selectAlbum = (id) => {
+    playWhenLoaded.current = false
     setAlbum(id)
     setSelectedIds(emptyList)
   }
@@ -262,6 +280,24 @@ const ItunesBrowse = () => {
   const shuffleAll = () =>
     playableIds.length && dispatch(shuffleTracks(trackMap, playableIds))
 
+  // Double clicking a genre, artist or album plays the tracks it narrows the list to. The first
+  // click of the pair already selected the row, so those tracks are on screen or on their way.
+  const playPane = () => {
+    if (loading.tracks) {
+      playWhenLoaded.current = true
+    } else if (trackIds.length > 0) {
+      dispatch(playTracks(trackMap, trackIds))
+    }
+  }
+
+  // The selection when there is one, otherwise everything listed
+  const addToPlaylist = () =>
+    dispatch(
+      openAddToPlaylist({
+        selectedIds: selectedIds.length > 0 ? selectedIds : trackIds,
+      }),
+    )
+
   // Memoized: the dialog resets its form whenever the selection it is given changes
   const selectedRecords = useMemo(
     () => selectedIds.map((id) => trackMap[id]).filter(Boolean),
@@ -278,6 +314,7 @@ const ItunesBrowse = () => {
           items={genres}
           selected={genre}
           onSelect={selectGenre}
+          onPlay={playPane}
           loading={loading.genres}
         />
         <BrowseColumn
@@ -288,6 +325,7 @@ const ItunesBrowse = () => {
           items={artists}
           selected={artist}
           onSelect={selectArtist}
+          onPlay={playPane}
           loading={loading.artists}
         />
         <BrowseColumn
@@ -298,6 +336,7 @@ const ItunesBrowse = () => {
           items={albums}
           selected={album}
           onSelect={selectAlbum}
+          onPlay={playPane}
           loading={loading.albums}
         />
       </div>
@@ -320,6 +359,14 @@ const ItunesBrowse = () => {
           onClick={shuffleAll}
         >
           {t('resources.song.actions.shuffle', 'Shuffle')}
+        </Button>
+        <Button
+          size="small"
+          startIcon={<PlaylistAddIcon />}
+          disabled={tracks.length === 0}
+          onClick={addToPlaylist}
+        >
+          {t('resources.song.actions.addToPlaylist', 'Add to Playlist')}
         </Button>
         {isAdmin && (
           <Button

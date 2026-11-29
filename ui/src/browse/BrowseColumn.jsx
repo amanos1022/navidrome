@@ -19,6 +19,9 @@ const useStyles = makeStyles((theme) => ({
     // default min size is its content
     minWidth: 0,
     minHeight: 0,
+    // A width of its own, which flex then grows. Left to size itself, the pane reports its
+    // longest name as the least it needs, and the page grows sideways to give it that.
+    width: 0,
     overflow: 'hidden',
     borderRight: `1px solid ${theme.palette.divider}`,
     '&:last-child': {
@@ -44,6 +47,7 @@ const useStyles = makeStyles((theme) => ({
   item: {
     paddingTop: 2,
     paddingBottom: 2,
+    userSelect: 'none',
   },
   selected: {
     backgroundColor: theme.palette.action.selected,
@@ -66,13 +70,15 @@ const useStyles = makeStyles((theme) => ({
 
 /**
  * One pane of the browser: a header and a single-selection list, with an "All" row on top that
- * clears the narrowing for that pane (null is "All").
+ * clears the narrowing for that pane (null is "All"). Double clicking a row asks to play it; the
+ * first click of the pair has already selected it.
  */
 const BrowseColumn = ({
   title,
   items,
   selected,
   onSelect,
+  onPlay,
   loading,
   getLabel = (item) => item.name,
 }) => {
@@ -100,6 +106,7 @@ const BrowseColumn = ({
               selected === null && classes.selected,
             )}
             onClick={() => onSelect(null)}
+            onDoubleClick={onPlay}
           >
             <ListItemText
               className={classes.itemText}
@@ -115,6 +122,7 @@ const BrowseColumn = ({
                 selected === item.id && classes.selected,
               )}
               onClick={() => onSelect(item.id)}
+              onDoubleClick={onPlay}
             >
               <ListItemText
                 className={classes.itemText}
@@ -133,6 +141,7 @@ BrowseColumn.propTypes = {
   items: PropTypes.array.isRequired,
   selected: PropTypes.string,
   onSelect: PropTypes.func.isRequired,
+  onPlay: PropTypes.func,
   loading: PropTypes.bool,
   getLabel: PropTypes.func,
 }

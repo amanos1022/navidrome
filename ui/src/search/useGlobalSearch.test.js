@@ -1,22 +1,20 @@
 import { renderHook, act } from '@testing-library/react-hooks'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { httpClient } from '../dataProvider'
-import { getSelectedLibraries } from '../dataProvider/wrapperDataProvider'
 import { useGlobalSearch } from './useGlobalSearch'
 
-vi.mock('../dataProvider', () => ({ httpClient: vi.fn() }))
-vi.mock('../dataProvider/wrapperDataProvider', () => ({
-  getSelectedLibraries: vi.fn(() => []),
+// A stable identity, like the real provider: the hook's effects depend on it
+const { search } = vi.hoisted(() => ({ search: vi.fn() }))
+vi.mock('../dataProvider', () => ({
+  useDirectDataProvider: () => ({ search }),
 }))
 
 const rows = (prefix, n) =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}-${i}` }))
 
-const respondWith = (json) =>
-  httpClient.mockImplementation(() => Promise.resolve({ json }))
+const respondWith = (data) =>
+  search.mockImplementation(() => Promise.resolve({ data }))
 
-const lastParams = () =>
-  new URLSearchParams(httpClient.mock.calls.at(-1)[0].split('?')[1])
+const lastParams = () => new URLSearchParams(search.mock.calls.at(-1)[0])
 
 // Lets the debounce fire and the mocked response settle.
 const settle = async () => {
@@ -28,8 +26,7 @@ const settle = async () => {
 describe('useGlobalSearch', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    httpClient.mockReset()
-    getSelectedLibraries.mockReturnValue([])
+    search.mockReset()
     respondWith({ artists: [], albums: [], songs: [] })
   })
 
@@ -44,7 +41,7 @@ describe('useGlobalSearch', () => {
     rerender({ q: ' l ' })
     await settle()
 
-    expect(httpClient).not.toHaveBeenCalled()
+    expect(search).not.toHaveBeenCalled()
     expect(result.current.loading).toBe(false)
   })
 
@@ -56,7 +53,7 @@ describe('useGlobalSearch', () => {
     rerender({ q: 'led z' })
     await settle()
 
-    expect(httpClient).toHaveBeenCalledTimes(1)
+    expect(search).toHaveBeenCalledTimes(1)
     expect(lastParams().get('q')).toBe('led z')
   })
 
@@ -127,7 +124,7 @@ describe('useGlobalSearch', () => {
       expect(result.current.settled).toBe(false)
       await settle()
 
-      expect(httpClient).toHaveBeenCalledTimes(2)
+      expect(search).toHaveBeenCalledTimes(2)
       expect(lastParams().get('starred')).toBeNull()
       expect(lastParams().get('artistCount')).toBe('6')
       expect(result.current.settled).toBe(true)
@@ -164,21 +161,21 @@ describe('useGlobalSearch', () => {
 
   it('drops the response of a query that was typed over', async () => {
     let resolveSlow
-    httpClient.mockImplementationOnce(
+    search.mockImplementationOnce(
       () => new Promise((resolve) => (resolveSlow = resolve)),
     )
     const { result, rerender } = renderHook(({ q }) => useGlobalSearch(q), {
       initialProps: { q: 'led' },
     })
     await settle()
-    expect(httpClient.mock.calls[0][1].signal.aborted).toBe(false)
+    expect(search.mock.calls[0][1].signal.aborted).toBe(false)
 
     respondWith({ artists: rows('new', 1), songs: [], albums: [] })
     rerender({ q: 'bowie' })
-    expect(httpClient.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(search.mock.calls[0][1].signal.aborted).toBe(true)
     await settle()
     await act(async () => {
-      resolveSlow({ json: { artists: rows('old', 3), songs: [], albums: [] } })
+      resolveSlow({ data: { artists: rows('old', 3), songs: [], albums: [] } })
     })
 
     expect(result.current.results.query).toBe('bowie')
@@ -192,14 +189,14 @@ describe('useGlobalSearch', () => {
     await settle()
     rerender({ q: 'led z' })
     await settle()
-    expect(httpClient).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenCalledTimes(2)
 
     rerender({ q: 'led' })
 
     expect(result.current.results.query).toBe('led')
     expect(result.current.loading).toBe(false)
     await settle()
-    expect(httpClient).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenCalledTimes(2)
   })
 
   it('loads more of a single type, appending to what is shown', async () => {
@@ -224,16 +221,8 @@ describe('useGlobalSearch', () => {
     expect(results.more.song).toBe(false)
   })
 
-  it('searches only the selected libraries', async () => {
-    getSelectedLibraries.mockReturnValue([1, 3])
-    renderHook(() => useGlobalSearch('led'))
-    await settle()
-
-    expect(lastParams().getAll('library_id')).toEqual(['1', '3'])
-  })
-
   it('reports a failed search', async () => {
-    httpClient.mockImplementation(() => Promise.reject(new Error('boom')))
+    search.mockImplementation(() => Promise.reject(new Error('boom')))
     const { result } = renderHook(() => useGlobalSearch('led'))
     await settle()
 

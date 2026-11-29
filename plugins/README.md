@@ -31,6 +31,7 @@ The plugin system is built on **[Extism](https://extism.org/)**, a cross-languag
   - [Cache](#cache)
   - [KVStore](#kvstore)
   - [Storage](#storage)
+  - [Streams](#streams)
   - [Task](#task)
   - [WebSocket](#websocket)
   - [Library](#library)
@@ -174,6 +175,14 @@ Capabilities define what your plugin can do. They're automatically detected base
 
 Provides artist and album metadata. All methods are **optional** — implement only the ones your data source supports.
 
+> **Returning "not found".** When you have no data for an item, return an empty response and no
+> error. In the Go PDK that is `return nil, nil`. Navidrome reads it as a definitive "not found"
+> and stops asking.
+>
+> Return an error only when the plugin itself failed, such as an unreachable API or a broken host
+> call. Navidrome retries failed calls with backoff. A plugin that errors on "no data" makes
+> Navidrome retry every item it has no data for.
+
 | Function                          | Input                      | Output                           | Description              |
 |-----------------------------------|----------------------------|----------------------------------|--------------------------|
 | `nd_get_artist_mbid`              | `{id, name}`               | `{mbid}`                         | Get MusicBrainz ID       |
@@ -187,6 +196,8 @@ Provides artist and album metadata. All methods are **optional** — implement o
 | `nd_get_similar_songs_by_track`   | `{id, name, artist, ...}`  | `{songs: [{name, artist}]}`      | Similar songs by track   |
 | `nd_get_similar_songs_by_album`   | `{id, name, artist, ...}`  | `{songs: [{name, artist}]}`      | Similar songs by album   |
 | `nd_get_similar_songs_by_artist`  | `{id, name, mbid?, count}` | `{songs: [{name, artist}]}`      | Similar songs by artist  |
+
+Similar-songs requests also carry optional `username` field. It is set only when the plugin has the [`users`](#users) permission and has been granted access to that user, otherwise it is empty. Declaring `users` means an administrator must select users (or enable "Allow all users") before the plugin can be enabled.
 
 To use the plugin as a metadata agent, add it to your config:
 
@@ -393,7 +404,7 @@ import "github.com/navidrome/navidrome/plugins/pdk/go/host"
 
 ### HTTP
 
-Make HTTP requests to external services. This is a dedicated host service (separate from Extism's built-in HTTP support) with additional features like timeouts and redirect control.
+Make HTTP requests to external services, with timeouts, redirect control, and protection against reaching private network addresses. This is the only supported way to make HTTP requests: Extism's built-in HTTP is disabled (`pdk.NewHTTPRequest` in Go, `http::request` in Rust, `extism.Http.request` in Python, `Http.request` in JS).
 
 **Manifest permission:**
 
@@ -407,6 +418,8 @@ Make HTTP requests to external services. This is a dedicated host service (separ
   }
 }
 ```
+
+**Private addresses:** the check runs on the resolved IP when connecting. A named host entry (`api.example.com`, `*.example.com`) never authorizes a loopback, private or link-local address on its own, even if its DNS points there. To reach a service on the local network, also list its IP or a CIDR (`192.168.1.10`, `10.0.0.0/8`), or use `"*"` when the user configures the address. Without `requiredHosts`, only public addresses are allowed.
 
 **Host functions:**
 
@@ -622,6 +635,60 @@ entries, err := os.ReadDir(storageDir)
 
 > **Note:** There is no size limit, unlike [KVStore](#kvstore). The directory is not deleted when a plugin is uninstalled.
 
+### Streams
+
+Some host functions return a **stream**: a handle to bytes that stay in Navidrome, like a file or an HTTP body. Plugins read and write streams in small pieces, so memory stays flat even for very large or endless data. No permission is needed; a plugin only gets a stream from a service it already has permission for.
+
+**Rules:**
+
+- A stream belongs to the plugin call that received it. When the call ends, Navidrome closes every stream the plugin did not close or return.
+- A plugin can have at most 64 open streams at a time, across all its running calls.
+- A stream handle from one call does not work in another call.
+
+**Host functions and streams:**
+
+- A host function can return a stream (`io.ReadCloser`/`io.WriteCloser` in Go, `Option<Stream>` in Rust). It belongs to the current call like any other stream. It can be `nil` in Go or `None` in Rust when there is no stream.
+- Passing a stream *to* a host function hands it over: Navidrome closes it when done, and the plugin can no longer use it.
+- Only streams that came from Navidrome can be passed. A reader the plugin made itself (for example `io.NopCloser(strings.NewReader(...))`) is rejected.
+
+**Go:**
+
+```go
+import "github.com/navidrome/navidrome/plugins/pdk/go/stream"
+
+s := stream.New(handle) // implements io.ReadCloser and io.WriteCloser
+data, err := io.ReadAll(s)
+n, err := stream.Copy(dst, src) // bytes never enter plugin memory
+```
+
+Use one `Stream` per handle; `Close` frees its buffer.
+
+**Rust:**
+
+```rust
+use nd_pdk::types::stream::{self, Stream};
+use std::io::Read;
+
+let mut s = Stream::from_handle(handle); // std::io::Read + Write
+let mut data = Vec::new();
+s.read_to_end(&mut data)?;
+let n = stream::copy(&dst, &src)?; // bytes never enter plugin memory
+```
+
+**Raw functions** (for Python, JavaScript, and other languages). Namespace `extism:host/user`; all params and results are `i64`. `buf` is an Extism memory block the plugin allocated; `len` must be between 1 and the block length.
+
+| Function | Params | Result |
+|---|---|---|
+| `stream_read` | handle, buf, len | bytes placed at the start of `buf`; `0` = end of stream; `-1` = error |
+| `stream_write` | handle, buf, len | bytes written; `-1` = error; less than `len` = error, see `stream_error` |
+| `stream_copy` | dst, src | bytes copied; then call `stream_error` to check for an error |
+| `stream_close` | handle | `0` = OK; `-1` = error |
+| `stream_error` | (none) | pointer to the error message of the most recent stream call (free it after reading); `0` = that call succeeded; `-1` = it failed, but no message could be allocated |
+
+Call `stream_error` right after the call you are checking.
+
+`stream_read` returns at most 1 MiB per call.
+
 ### Task
 
 Background task queue with retry support. Plugins enqueue tasks and process them by exporting the [`nd_task_execute`](#taskworker) capability function.
@@ -633,11 +700,14 @@ Background task queue with retry support. Plugins enqueue tasks and process them
   "permissions": {
     "taskqueue": {
       "reason": "Process audio analysis in the background",
-      "maxConcurrency": 2
+      "maxConcurrency": 2,
+      "maxTaskDuration": 1800
     }
   }
 }
 ```
+
+Each plugin call is limited to 30 seconds. A task execution (`nd_task_execute`) can run up to `maxTaskDuration` seconds (default 30), capped by the server option `Plugins.MaxTaskDuration`.
 
 **Host functions:**
 
@@ -691,6 +761,8 @@ Establish persistent WebSocket connections to external services. Your plugin mus
   }
 }
 ```
+
+`requiredHosts` is mandatory here: leave it out and every connection is blocked. Unlike HTTP, there is no fallback to public addresses. Entries follow the same [private address rules](#http).
 
 **Host functions:**
 
@@ -1061,6 +1133,7 @@ Folder = "/path/to/plugins"   # Default: DataFolder/plugins
 AutoReload = true             # Auto-reload on file changes (dev mode)
 LogLevel = "debug"            # Plugin-specific log level
 CacheSize = "200MB"           # Compilation cache size limit
+MaxTaskDuration = "1h"        # Upper limit for a plugin task's maxTaskDuration
 ```
 
 ### Plugin Configuration
@@ -1233,6 +1306,8 @@ extism-py plugin.wasm -o plugin.wasm *.py
 # Package as .ndp
 zip -j my-plugin.ndp manifest.json plugin.wasm
 ```
+
+There is no Python PDK, so call host services directly: import them from the `extism:host/user` namespace (e.g. `http_send`) with `@extism.import_fn`, and exchange JSON through Extism memory. Each function takes a JSON request and returns a JSON response with an `error` field on failure. For HTTP, send `{"request": {"method": "GET", "url": "..."}}` and read `result.statusCode` and `result.body` (base64). See [coverartarchive-py](examples/coverartarchive-py/) and [nowplaying-py](examples/nowplaying-py/).
 
 ### Using XTP CLI (Scaffolding)
 

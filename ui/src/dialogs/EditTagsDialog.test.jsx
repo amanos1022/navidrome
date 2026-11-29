@@ -2,11 +2,13 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import EditTagsDialog from './EditTagsDialog'
 
-const httpClient = vi.fn(() => Promise.resolve({ json: { updated: 2 } }))
+const updateSongTags = vi.fn(() => Promise.resolve({ data: { updated: 2 } }))
 const notify = vi.fn()
 
 vi.mock('../dataProvider', () => ({
-  httpClient: (...args) => httpClient(...args),
+  useDirectDataProvider: () => ({
+    updateSongTags: (...args) => updateSongTags(...args),
+  }),
 }))
 
 vi.mock('react-admin', () => ({
@@ -22,11 +24,14 @@ const records = [
   { id: 's2', title: 'Two', album: 'Shared Album', artist: 'B', genres: [] },
 ]
 
-const sentBody = () => JSON.parse(httpClient.mock.calls[0][1].body)
+const sentBody = () => {
+  const [ids, tags] = updateSongTags.mock.calls[0]
+  return { ids, tags }
+}
 
 describe('<EditTagsDialog />', () => {
   beforeEach(() => {
-    httpClient.mockClear()
+    updateSongTags.mockClear()
     notify.mockClear()
   })
   afterEach(cleanup)
@@ -57,7 +62,7 @@ describe('<EditTagsDialog />', () => {
       target: { value: 'New Album' },
     })
     fireEvent.click(screen.getByText('Save').closest('button'))
-    expect(httpClient).toHaveBeenCalledOnce()
+    expect(updateSongTags).toHaveBeenCalledOnce()
     expect(sentBody()).toEqual({
       ids: ['s1', 's2'],
       tags: { album: ['New Album'] },
@@ -70,7 +75,7 @@ describe('<EditTagsDialog />', () => {
       target: { value: '' },
     })
     fireEvent.click(screen.getByText('Save').closest('button'))
-    expect(httpClient).toHaveBeenCalledOnce()
+    expect(updateSongTags).toHaveBeenCalledOnce()
     expect(sentBody().tags).toEqual({ album: [] })
   })
 

@@ -96,9 +96,9 @@ func search(ds model.DataStore) http.HandlerFunc {
 			start := time.Now()
 			g, gctx := errgroup.WithContext(ctx)
 			g.Go(func() error { return searchArtists(gctx, ds, q, searchPage(p, "artist", filters), &res) })
-			g.Go(searchInto(q, searchPage(p, "album", filters), ds.Album(gctx).Search, &res.Albums))
-			g.Go(searchInto(q, searchPage(p, "song", filters), ds.MediaFile(gctx).Search, &res.Songs))
-			g.Go(searchInto(typed, searchPage(p, "playlist", nil), playlistSearch(ds.Playlist(gctx)), &res.Playlists))
+			g.Go(searchInto(gctx, q, searchPage(p, "album", filters), ds.Album().Search, &res.Albums))
+			g.Go(searchInto(gctx, q, searchPage(p, "song", filters), ds.MediaFile().Search, &res.Songs))
+			g.Go(searchInto(gctx, typed, searchPage(p, "playlist", nil), playlistSearch(ds.Playlist()), &res.Playlists))
 			if err := g.Wait(); err != nil {
 				// Each keystroke aborts the previous request, so a canceled search is routine.
 				if errors.Is(err, context.Canceled) {
@@ -119,12 +119,14 @@ func search(ds model.DataStore) http.HandlerFunc {
 	}
 }
 
-func searchInto[S ~[]E, E any](q string, page model.QueryOptions, search func(string, ...model.QueryOptions) (S, error), dest *S) func() error {
+type searchFunc[S any] = func(context.Context, string, ...model.QueryOptions) (S, error)
+
+func searchInto[S ~[]E, E any](ctx context.Context, q string, page model.QueryOptions, search searchFunc[S], dest *S) func() error {
 	return func() error {
 		if page.Max == 0 {
 			return nil
 		}
-		found, err := search(q, page)
+		found, err := search(ctx, q, page)
 		// Leave dest's empty slice in place when nothing matched, so it encodes as [] and not null.
 		if err == nil && len(found) > 0 {
 			*dest = found
@@ -140,14 +142,14 @@ const searchMaxPlaylistCandidates = 500
 // so the database only narrows them to the names containing each word, and the matching proper is
 // done here to behave like the rest of the search: every word of the query has to start a word of
 // the name ("led" finds "Led Zeppelin mix", not "Untitled"), ignoring case and accents.
-func playlistSearch(repo model.PlaylistRepository) func(string, ...model.QueryOptions) (model.Playlists, error) {
-	return func(q string, options ...model.QueryOptions) (model.Playlists, error) {
+func playlistSearch(repo model.PlaylistRepository) searchFunc[model.Playlists] {
+	return func(ctx context.Context, q string, options ...model.QueryOptions) (model.Playlists, error) {
 		page := options[0]
 		var containing And
 		for word := range strings.FieldsSeq(q) {
 			containing = append(containing, Like{"playlist.name": "%" + word + "%"})
 		}
-		candidates, err := repo.GetAll(model.QueryOptions{
+		candidates, err := repo.GetAll(ctx, model.QueryOptions{
 			Sort: "name", Filters: containing, Max: searchMaxPlaylistCandidates,
 		})
 		if err != nil {
@@ -173,9 +175,9 @@ func searchWords(text string) []string {
 
 // searchArtists also loads each artist's genres, which Search leaves out to keep search3 cheap.
 func searchArtists(ctx context.Context, ds model.DataStore, q string, page model.QueryOptions, res *searchResponse) error {
-	repo := ds.Artist(ctx)
-	if err := searchInto(q, page, repo.Search, &res.Artists)(); err != nil {
+	repo := ds.Artist()
+	if err := searchInto(ctx, q, page, repo.Search, &res.Artists)(); err != nil {
 		return err
 	}
-	return repo.LoadGenres(res.Artists)
+	return repo.LoadGenres(ctx, res.Artists)
 }

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/navidrome/navidrome/utils/slice"
 )
 
 type Kind struct {
@@ -38,6 +40,11 @@ var artworkKindMap = map[string]Kind{
 	KindPlaylistArtwork.prefix:  KindPlaylistArtwork,
 	KindDiscArtwork.prefix:      KindDiscArtwork,
 	KindRadioArtwork.prefix:     KindRadioArtwork,
+}
+
+// KindPrefixes leaves the typed Kind domain for the item_kind column, or for a help string.
+func KindPrefixes(kinds []Kind) []string {
+	return slice.Map(kinds, func(k Kind) string { return k.prefix })
 }
 
 // ParseKind resolves an item_kind prefix (e.g. "al") to its Kind, reporting whether it was known.
@@ -109,19 +116,11 @@ func isImageHash(s string) bool {
 		return false
 	}
 	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
 	return true
-}
-
-func MustParseArtworkID(id string) ArtworkID {
-	artID, err := ParseArtworkID(id)
-	if err != nil {
-		panic(artID)
-	}
-	return artID
 }
 
 func DiscArtworkID(albumID string, discNumber int) string {

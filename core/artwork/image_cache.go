@@ -26,7 +26,7 @@ type imageCache struct {
 func GetImageCache() cache.FileCache {
 	return singleton.GetInstance(func() *imageCache {
 		return &imageCache{
-			FileCache: cache.NewFileCache("Image", conf.Server.ImageCacheSize, consts.ImageCacheDir, consts.DefaultImageCacheMaxItems,
+			FileCache: cache.NewFileCache("Image", conf.Server().ImageCacheSize, consts.ImageCacheDir, consts.DefaultImageCacheMaxItems,
 				func(ctx context.Context, arg cache.Item) (io.Reader, error) {
 					return arg.(artworkReader).Reader(ctx)
 				}),
@@ -54,6 +54,10 @@ func (r *resizedItem) Reader(ctx context.Context) (io.ReadCloser, error) {
 	orig, err := r.open()
 	if err != nil {
 		return nil, err
+	}
+	// An open() that reports "no image" as a nil reader would otherwise panic on the Close below.
+	if orig == nil {
+		return nil, ErrUnavailable
 	}
 	defer orig.Close()
 	data, err := readCapped(orig)

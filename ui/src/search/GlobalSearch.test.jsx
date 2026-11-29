@@ -7,16 +7,16 @@ import {
   cleanup,
 } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { httpClient } from '../dataProvider'
 import { GlobalSearch } from './GlobalSearch'
 
 const dispatch = vi.fn()
 const push = vi.fn()
 let location
 
-vi.mock('../dataProvider', () => ({ httpClient: vi.fn() }))
-vi.mock('../dataProvider/wrapperDataProvider', () => ({
-  getSelectedLibraries: () => [],
+// A stable identity, like the real provider: the search hook's effects depend on it
+const { search: searchApi } = vi.hoisted(() => ({ search: vi.fn() }))
+vi.mock('../dataProvider', () => ({
+  useDirectDataProvider: () => ({ search: searchApi }),
 }))
 vi.mock('react-admin', () => ({
   useTranslate: () => (key) => key,
@@ -55,8 +55,7 @@ const found = {
   ],
 }
 
-const lastParams = () =>
-  new URLSearchParams(httpClient.mock.calls.at(-1)[0].split('?')[1])
+const lastParams = () => new URLSearchParams(searchApi.mock.calls.at(-1)[0])
 
 const open = () => fireEvent.click(screen.getByLabelText('search.open'))
 const box = () => screen.getByRole('combobox')
@@ -71,8 +70,8 @@ describe('<GlobalSearch />', () => {
     location = { pathname: '/album/all', search: '?filter={}' }
     dispatch.mockReset()
     push.mockReset()
-    httpClient.mockReset()
-    httpClient.mockImplementation(() => Promise.resolve({ json: found }))
+    searchApi.mockReset()
+    searchApi.mockImplementation(() => Promise.resolve({ data: found }))
   })
 
   afterEach(cleanup)
@@ -85,7 +84,7 @@ describe('<GlobalSearch />', () => {
 
     expect(box()).toHaveValue('')
     expect(box()).toHaveFocus()
-    expect(httpClient).not.toHaveBeenCalled()
+    expect(searchApi).not.toHaveBeenCalled()
   })
 
   it('lists artists, songs, albums and playlists as the query is typed', async () => {
@@ -118,9 +117,9 @@ describe('<GlobalSearch />', () => {
   })
 
   it("shows a song with its album's cover", async () => {
-    httpClient.mockImplementation(() =>
+    searchApi.mockImplementation(() =>
       Promise.resolve({
-        json: {
+        data: {
           artists: [],
           albums: [],
           songs: [{ id: 'mf-2', title: 'Rock and Roll', albumId: 'al-7' }],
@@ -191,8 +190,8 @@ describe('<GlobalSearch />', () => {
         pathname: '/album/starred',
         search: '?sort=starred_at&filter={"starred":true}',
       }
-      httpClient.mockImplementation(() =>
-        Promise.resolve({ json: { albums: found.albums } }),
+      searchApi.mockImplementation(() =>
+        Promise.resolve({ data: { albums: found.albums } }),
       )
     })
 
@@ -212,7 +211,7 @@ describe('<GlobalSearch />', () => {
     it('searches everything once the scope is removed', async () => {
       render(<GlobalSearch />)
       await search('led')
-      httpClient.mockImplementation(() => Promise.resolve({ json: found }))
+      searchApi.mockImplementation(() => Promise.resolve({ data: found }))
 
       fireEvent.click(screen.getByLabelText('search.everywhere'))
 
@@ -240,9 +239,9 @@ describe('<GlobalSearch />', () => {
   })
 
   it('loads more of a section from its "more" row, staying open', async () => {
-    httpClient.mockImplementationOnce(() =>
+    searchApi.mockImplementationOnce(() =>
       Promise.resolve({
-        json: {
+        data: {
           ...found,
           artists: Array.from({ length: 6 }, (_, i) => ({
             id: `ar-${i}`,
@@ -253,9 +252,9 @@ describe('<GlobalSearch />', () => {
     )
     render(<GlobalSearch />)
     await search('led')
-    httpClient.mockImplementationOnce(() =>
+    searchApi.mockImplementationOnce(() =>
       Promise.resolve({
-        json: { artists: [{ id: 'ar-9', name: 'Artist 9' }] },
+        data: { artists: [{ id: 'ar-9', name: 'Artist 9' }] },
       }),
     )
 
@@ -267,8 +266,8 @@ describe('<GlobalSearch />', () => {
   })
 
   it('says so when nothing matches', async () => {
-    httpClient.mockImplementation(() =>
-      Promise.resolve({ json: { artists: [], songs: [], albums: [] } }),
+    searchApi.mockImplementation(() =>
+      Promise.resolve({ data: { artists: [], songs: [], albums: [] } }),
     )
     render(<GlobalSearch />)
     open()

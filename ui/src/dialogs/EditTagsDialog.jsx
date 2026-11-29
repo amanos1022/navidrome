@@ -14,8 +14,7 @@ import {
 } from '@material-ui/core'
 import Autocomplete from '@material-ui/lab/Autocomplete'
 import { makeStyles } from '@material-ui/core/styles'
-import { httpClient } from '../dataProvider'
-import { REST_URL } from '../consts'
+import { useDirectDataProvider } from '../dataProvider'
 
 const useStyles = makeStyles((theme) => ({
   fields: {
@@ -93,6 +92,7 @@ const EditTagsDialog = ({ open, records, onClose }) => {
   const classes = useStyles()
   const translate = useTranslate()
   const notify = useNotify()
+  const directDataProvider = useDirectDataProvider()
   const dataProvider = useDataProvider()
 
   const [values, setValues] = useState({})
@@ -158,14 +158,12 @@ const EditTagsDialog = ({ open, records, onClose }) => {
 
   const handleSave = () => {
     setSaving(true)
-    httpClient(`${REST_URL}/song/tags`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        ids: records.map((r) => r.id),
-        tags: changedTags,
-      }),
-    })
-      .then(({ json }) => {
+    directDataProvider
+      .updateSongTags(
+        records.map((r) => r.id),
+        changedTags,
+      )
+      .then(({ data: json }) => {
         const failed = json.failed?.length || 0
         if (failed > 0) {
           notify(

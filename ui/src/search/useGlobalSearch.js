@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { httpClient } from '../dataProvider'
-import { getSelectedLibraries } from '../dataProvider/wrapperDataProvider'
-import { REST_URL } from '../consts'
+import { useDirectDataProvider } from '../dataProvider'
 
 // The server ignores anything shorter: a single letter matches half the library.
 export const MIN_QUERY_LENGTH = 2
@@ -38,7 +36,7 @@ const noResults = {
 const scopeKey = (scope) =>
   scope ? `${scope.kind}:${scope.flags.join(',')}` : ''
 
-const fetchPage = (query, scope, counts, offsets = {}, signal) => {
+const fetchPage = (search, query, scope, counts, offsets = {}, signal) => {
   const params = new URLSearchParams({ q: query })
   KINDS.forEach((kind) => {
     // One row more than shown: it says whether the section has more, without a count query.
@@ -46,19 +44,16 @@ const fetchPage = (query, scope, counts, offsets = {}, signal) => {
     if (offsets[kind]) params.set(`${kind}Offset`, offsets[kind])
   })
   scope?.flags.forEach((flag) => params.set(flag, 'true'))
-  getSelectedLibraries().forEach((id) => params.append('library_id', id))
 
-  return httpClient(`${REST_URL}/search?${params}`, { signal }).then(
-    ({ json }) => {
-      const page = { key: `${scopeKey(scope)}|${query}`, query, more: {} }
-      KINDS.forEach((kind) => {
-        const rows = json[LIST[kind]] || []
-        page[LIST[kind]] = rows.slice(0, counts[kind] || 0)
-        page.more[kind] = rows.length > (counts[kind] || 0)
-      })
-      return page
-    },
-  )
+  return search(params, { signal }).then(({ data }) => {
+    const page = { key: `${scopeKey(scope)}|${query}`, query, more: {} }
+    KINDS.forEach((kind) => {
+      const rows = data[LIST[kind]] || []
+      page[LIST[kind]] = rows.slice(0, counts[kind] || 0)
+      page.more[kind] = rows.length > (counts[kind] || 0)
+    })
+    return page
+  })
 }
 
 /**
@@ -70,6 +65,7 @@ const fetchPage = (query, scope, counts, offsets = {}, signal) => {
  * `settled` says whether they are the results of what is typed now.
  */
 export const useGlobalSearch = (rawQuery, scope = null) => {
+  const { search } = useDirectDataProvider()
   const query = rawQuery.trim()
   const key = `${scopeKey(scope)}|${query}`
   const [results, setResults] = useState(noResults)
@@ -110,7 +106,7 @@ export const useGlobalSearch = (rawQuery, scope = null) => {
     const scoped = latestScope.current
     const counts = scoped ? { [scoped.kind]: SCOPED_PAGE } : FIRST_PAGE
     const timer = setTimeout(() => {
-      fetchPage(query, scoped, counts, {}, controller.signal)
+      fetchPage(search, query, scoped, counts, {}, controller.signal)
         .then((page) => {
           if (controller.signal.aborted) return
           store(page)
@@ -127,14 +123,14 @@ export const useGlobalSearch = (rawQuery, scope = null) => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, key, store])
+  }, [search, query, key, store])
 
   const loadMore = useCallback(
     (kind) => {
       const list = LIST[kind]
       if (results.key !== key || !results.more[kind]) return
       const offset = results[list].length
-      fetchPage(query, scope, { [kind]: MORE_PAGE }, { [kind]: offset })
+      fetchPage(search, query, scope, { [kind]: MORE_PAGE }, { [kind]: offset })
         .then((page) => {
           setResults((prev) => {
             // Dropped if the query moved on, or a repeated click already appended this page.
@@ -152,7 +148,7 @@ export const useGlobalSearch = (rawQuery, scope = null) => {
           if (latestKey.current === key) setError(true)
         })
     },
-    [query, key, scope, results, store],
+    [search, query, key, scope, results, store],
   )
 
   const settled = !loading && results.key === key

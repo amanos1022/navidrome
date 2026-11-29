@@ -143,7 +143,7 @@ func updateSongTags(ds model.DataStore, scn model.Scanner) http.HandlerFunc {
 func loadMediaFiles(ctx context.Context, ds model.DataStore, ids []string) (model.MediaFiles, error) {
 	var files model.MediaFiles
 	for chunk := range slices.Chunk(ids, 200) {
-		res, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{
+		res, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{
 			Filters: squirrel.Eq{"media_file.id": chunk},
 		})
 		if err != nil {
